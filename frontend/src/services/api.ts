@@ -16,7 +16,7 @@ const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ||
   (import.meta.env.DEV
     ? "http://localhost:8000"
-    : "https://placement-tracker-yzdq.onrender.com");
+    : "https://api.drivetrack.page");
 
 let getTokenFn: (() => Promise<string | null>) | null = null;
 export function setTokenGetter(fn: () => Promise<string | null>) {
