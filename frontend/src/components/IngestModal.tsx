@@ -17,6 +17,7 @@ export const IngestModal: React.FC<IngestModalProps> = ({
   onDriveCreated,
 }) => {
   const [extractionResult, setExtractionResult] = useState<ExtractionAPIResponse | null>(null);
+  const [isOffCampus, setIsOffCampus] = useState(false);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -33,10 +34,12 @@ export const IngestModal: React.FC<IngestModalProps> = ({
 
   const handleReset = () => {
     setExtractionResult(null);
+    setIsOffCampus(false);
   };
 
   const handleSuccess = () => {
     setExtractionResult(null);
+    setIsOffCampus(false);
     onClose();
     if (onDriveCreated) onDriveCreated();
   };
@@ -85,10 +88,11 @@ export const IngestModal: React.FC<IngestModalProps> = ({
           {extractionResult ? (
             <ConfirmationScreen
               initialResult={extractionResult}
+              isOffCampus={isOffCampus}
               onReset={handleReset}
               onSaveConfirmedDraft={async (postings) => {
                 const results = await Promise.allSettled(
-                  postings.map((p) => createDrive(p))
+                  postings.map((p) => createDrive({ ...p, is_off_campus: isOffCampus }))
                 );
                 const failed = results.filter((r) => r.status === "rejected");
                 const succeeded = results.filter((r) => r.status === "fulfilled");
@@ -112,7 +116,10 @@ export const IngestModal: React.FC<IngestModalProps> = ({
             />
           ) : (
             <IngestInput
-              onExtractionSuccess={(data) => setExtractionResult(data)}
+              onExtractionSuccess={(data, offCampus) => {
+                setIsOffCampus(offCampus);
+                setExtractionResult(data);
+              }}
               onDirectSaveSuccess={handleSuccess}
               onCancel={onClose}
             />
