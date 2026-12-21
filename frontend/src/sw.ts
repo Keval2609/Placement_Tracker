@@ -14,7 +14,7 @@ self.addEventListener("activate", (event: ExtendableEvent) => {
 });
 
 const API_BASE =
-  import.meta.env.VITE_API_BASE_URL || "https://placement-tracker-yzdq.onrender.com";
+  import.meta.env.VITE_API_BASE_URL || "https://api.drivetrack.page";
 
 // Web Push Notification Event Handler (Desktop + Mobile Android / iOS PWA)
 self.addEventListener("push", (event: PushEvent) => {
