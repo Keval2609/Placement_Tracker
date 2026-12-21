@@ -1188,14 +1188,17 @@ def list_drives_for_dashboard(user_id: str) -> DriveListResponse:
         )
 
     active_pipeline_statuses = {"applied", "oa", "interview"}
+    terminal_statuses = {"offer", "rejected", "withdrawn"}
 
     active_cards = [
         c for c in cards
-        if not c.is_overdue or c.application_status in active_pipeline_statuses
+        if (not c.is_overdue or c.application_status in active_pipeline_statuses)
+        and c.application_status not in terminal_statuses
     ]
     overdue_cards = [
         c for c in cards
-        if c.is_overdue and c.application_status not in active_pipeline_statuses
+        if (c.is_overdue and c.application_status not in active_pipeline_statuses)
+        or c.application_status in terminal_statuses
     ]
 
     active_cards.sort(

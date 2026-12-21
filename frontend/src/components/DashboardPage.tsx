@@ -13,6 +13,16 @@ import {
 import { ApplicationStatus, DriveCard } from "../types/drive";
 import { bulkDeleteDrives, fetchDashboardDrives } from "../services/api";
 
+const PIPELINE_ACTIVE_STATUSES: ApplicationStatus[] = ["applied", "oa", "interview"];
+const TERMINAL_STATUSES: ApplicationStatus[] = ["offer", "rejected", "withdrawn"];
+
+function isDriveActive(drive: DriveCard): boolean {
+  if (TERMINAL_STATUSES.includes(drive.application_status)) {
+    return false;
+  }
+  return !drive.is_overdue || PIPELINE_ACTIVE_STATUSES.includes(drive.application_status);
+}
+
 const DashboardFunnelView = lazy(() =>
   import("./DashboardFunnelView").then((m) => ({
     default: m.DashboardFunnelView,
@@ -108,11 +118,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
 
   // Keep parent navbar updated with live counts
   useEffect(() => {
-    const isPipelineActive = (status: ApplicationStatus) =>
-      ["applied", "oa", "interview"].includes(status);
-    const active = drives.filter(
-      (d) => !d.is_overdue || isPipelineActive(d.application_status)
-    ).length;
+    const active = drives.filter(isDriveActive).length;
     const urgent = drives.filter(
       (d) =>
         !d.is_overdue &&
@@ -188,16 +194,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
   };
 
   // Retention: Drives where candidate is actively in pipeline (applied, oa, interview)
-  // remain in the Active section past deadline until reaching offer or rejected
-  const isPipelineActive = (status: ApplicationStatus) =>
-    ["applied", "oa", "interview"].includes(status);
-
-  const activeDrives = filteredDrives.filter(
-    (d) => !d.is_overdue || isPipelineActive(d.application_status)
-  );
-  const overdueDrives = filteredDrives.filter(
-    (d) => d.is_overdue && !isPipelineActive(d.application_status)
-  );
+  // remain in the Active section past deadline until reaching a terminal status (offer, rejected, withdrawn).
+  const activeDrives = filteredDrives.filter(isDriveActive);
+  const overdueDrives = filteredDrives.filter((d) => !isDriveActive(d));
 
   const handleDriveCardClick = (id: string) => {
     setModalDriveId(id);

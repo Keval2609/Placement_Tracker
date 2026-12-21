@@ -514,7 +514,7 @@ def get_onboarding_test_status(user_id: str) -> dict[str, Any]:
     else:
         test_rec = _onboarding_tests.get(user_id)
 
-    if not test_rec:
+    if not test_rec or test_rec.get("status") == "failed":
         return {
             "has_tested": False,
             "ack_received": False,

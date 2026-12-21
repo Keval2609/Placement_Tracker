@@ -7,6 +7,7 @@ import {
   savePushSubscription,
   triggerOnboardingTest,
   triggerPushTest,
+  unsubscribePush,
 } from "../services/api";
 import { detectOemBrand, OemInfo } from "../utils/oemDetection";
 import { cn } from "../lib/utils";
@@ -67,9 +68,16 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({ isOpen, onClose }) =
     try {
       const pStatus = await fetchPushStatus();
       setDeviceCount(pStatus.device_count);
-      if (pStatus.is_enabled && "Notification" in window && Notification.permission === "granted") {
-        setPushEnabled(true);
+
+      let hasLocalSub = false;
+      if ("serviceWorker" in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const sub = await reg?.pushManager.getSubscription();
+        hasLocalSub = Boolean(sub);
       }
+
+      const hasPermission = "Notification" in window && Notification.permission === "granted";
+      setPushEnabled(hasPermission && hasLocalSub && pStatus.is_enabled && pStatus.device_count > 0);
 
       const test = await fetchOnboardingTestStatus();
       setTestStatus(test);
@@ -91,10 +99,6 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({ isOpen, onClose }) =
       window.matchMedia("(display-mode: standalone)").matches ||
       (window.navigator as unknown as { standalone?: boolean }).standalone === true;
     setIsStandalone(Boolean(isRunningStandalone));
-
-    if ("Notification" in window && Notification.permission === "granted") {
-      setPushEnabled(true);
-    }
 
     if (isLoaded && isSignedIn && isOpen) {
       loadStatus();
@@ -133,7 +137,18 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({ isOpen, onClose }) =
         return;
       }
 
-      const registration = await navigator.serviceWorker.ready;
+      const existingReg = await navigator.serviceWorker.getRegistration();
+      if (!existingReg) {
+        setStatusMessage("Service Worker is not registered yet. Please reload or use the production PWA build.");
+        return;
+      }
+
+      const registration = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error("Service Worker did not become ready in time.")), 5000)
+        ),
+      ]);
       const vapidPublicKey = await fetchVapidPublicKey();
       const convertedVapidKey = urlBase64ToUint8Array(vapidPublicKey);
 
@@ -156,6 +171,29 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({ isOpen, onClose }) =
     }
   };
 
+  const handleDisablePush = async () => {
+    setPushLoading(true);
+    setStatusMessage(null);
+    setTestFeedback(null);
+    try {
+      if ("serviceWorker" in navigator) {
+        const reg = await navigator.serviceWorker.getRegistration();
+        const subscription = await reg?.pushManager.getSubscription();
+        if (subscription) {
+          await unsubscribePush(subscription.endpoint);
+          await subscription.unsubscribe();
+        }
+      }
+      setPushEnabled(false);
+      setStatusMessage("Push notifications disabled for this device.");
+      await loadStatus();
+    } catch (err: unknown) {
+      setStatusMessage(`Failed disabling push notifications: ${(err as Error).message}`);
+    } finally {
+      setPushLoading(false);
+    }
+  };
+
   const handleTriggerTestAlert = async () => {
     setTestLoading(true);
     setTestFeedback(null);
@@ -166,7 +204,12 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({ isOpen, onClose }) =
         success: res.success,
         message: res.message || "Test alert dispatched to your device.",
       });
-      await triggerOnboardingTest();
+      if (res.success) {
+        await triggerOnboardingTest();
+        setTimeout(() => {
+          void loadStatus();
+        }, 2500);
+      }
       await loadStatus();
     } catch (err: unknown) {
       setTestFeedback({
@@ -267,11 +310,19 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({ isOpen, onClose }) =
               )}
             </button>
           ) : (
-            <div className="flex items-center justify-between pt-1 text-xs text-neutral-600 dark:text-neutral-400">
+            <div className="flex items-center justify-between gap-2 pt-1 text-xs text-neutral-600 dark:text-neutral-400">
               <span className="flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400 font-medium">
-                <CheckCircle2 className="w-4 h-4" />
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
                 This device is registered for deadline push alerts.
               </span>
+              <button
+                type="button"
+                onClick={handleDisablePush}
+                disabled={pushLoading}
+                className="px-2.5 py-1 text-[11px] font-bold uppercase tracking-wider text-red-600 dark:text-red-400 bg-red-50 dark:bg-red-950/30 hover:bg-red-100 dark:hover:bg-red-950/60 border border-red-200 dark:border-red-900 rounded-md transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {pushLoading ? "Disabling..." : "Disable"}
+              </button>
             </div>
           )}
         </div>
@@ -340,10 +391,16 @@ export const AlertsDrawer: React.FC<AlertsDrawerProps> = ({ isOpen, onClose }) =
         )}
 
         {/* Delivery Health Verification */}
-        {testStatus.has_tested && (
+        {testStatus.has_tested && testStatus.ack_received && (
           <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800 rounded-md text-xs flex items-center justify-between text-emerald-800 dark:text-emerald-300">
             <span className="font-semibold">Recent delivery test verified successfully.</span>
             <span className="text-[11px] uppercase font-bold font-mono">Verified</span>
+          </div>
+        )}
+        {testStatus.has_tested && !testStatus.ack_received && (
+          <div className="p-3 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-md text-xs flex items-center justify-between text-amber-800 dark:text-amber-300">
+            <span className="font-semibold">Test push sent, awaiting device receipt confirmation.</span>
+            <span className="text-[11px] uppercase font-bold font-mono">Pending</span>
           </div>
         )}
 

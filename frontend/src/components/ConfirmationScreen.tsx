@@ -12,12 +12,14 @@ import { DraftCard } from "./DraftCard";
 
 interface ConfirmationScreenProps {
   initialResult: ExtractionAPIResponse;
+  isOffCampus?: boolean;
   onReset: () => void;
   onSaveConfirmedDraft: (confirmedPostings: DrivePostingDraft[]) => Promise<void>;
 }
 
 export const ConfirmationScreen: React.FC<ConfirmationScreenProps> = ({
   initialResult,
+  isOffCampus = false,
   onReset,
   onSaveConfirmedDraft,
 }) => {
@@ -83,7 +85,7 @@ export const ConfirmationScreen: React.FC<ConfirmationScreenProps> = ({
     disableSaveReason = `Please pick a date & time for all dates (${missingIsoDates.length} missing).`;
   } else if (unconfirmedDates.length > 0) {
     disableSaveReason = `Please confirm or dismiss all dates (${unconfirmedDates.length} remaining).`;
-  } else if (!hasConfirmedDeadline) {
+  } else if (!isOffCampus && !hasConfirmedDeadline) {
     disableSaveReason = "At least one confirmed 'Application Deadline' is required to save.";
   }
 

@@ -13,13 +13,14 @@ import {
   CheckCircle2,
   BookmarkCheck,
   IndianRupee,
+  MapPin,
 } from "lucide-react";
 import { ingestFile, ingestText, createDrive } from "../services/api";
 import { ExtractionAPIResponse } from "../types/extraction";
-import { ApplicationStatus } from "../types/drive";
+import { ApplicationStatus, WorkMode } from "../types/drive";
 
 interface IngestInputProps {
-  onExtractionSuccess: (data: ExtractionAPIResponse) => void;
+  onExtractionSuccess: (data: ExtractionAPIResponse, isOffCampus: boolean) => void;
   onDirectSaveSuccess?: () => void;
   onCancel?: () => void;
 }
@@ -49,8 +50,9 @@ export const IngestInput: React.FC<IngestInputProps> = ({
   onDirectSaveSuccess,
   onCancel,
 }) => {
-  // Top-level entry type: "campus" (AI parser) vs "off_campus" (Manual direct entry)
+  // Top-level entry type ("campus" vs "off_campus") and input method ("parser" vs "manual")
   const [entryType, setEntryType] = useState<"campus" | "off_campus">("campus");
+  const [entryMethod, setEntryMethod] = useState<"parser" | "manual">("parser");
 
   // Campus Drive Ingest States
   const [activeTab, setActiveTab] = useState<"text" | "file">("text");
@@ -66,6 +68,8 @@ export const IngestInput: React.FC<IngestInputProps> = ({
   const [minCgpa, setMinCgpa] = useState("");
   const [ctcDisplay, setCtcDisplay] = useState("");
   const [applicationLink, setApplicationLink] = useState("");
+  const [location, setLocation] = useState("");
+  const [workMode, setWorkMode] = useState<WorkMode | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -80,7 +84,7 @@ export const IngestInput: React.FC<IngestInputProps> = ({
 
     try {
       const result = await ingestText(rawText);
-      onExtractionSuccess(result);
+      onExtractionSuccess(result, entryType === "off_campus");
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to extract placement notice details.";
       setErrorMsg(msg);
@@ -98,7 +102,7 @@ export const IngestInput: React.FC<IngestInputProps> = ({
 
     try {
       const result = await ingestFile(selectedFile);
-      onExtractionSuccess(result);
+      onExtractionSuccess(result, entryType === "off_campus");
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Failed to parse document file.";
       setErrorMsg(msg);
@@ -107,11 +111,18 @@ export const IngestInput: React.FC<IngestInputProps> = ({
     }
   };
 
-  // Off-Campus Handler
-  const handleOffCampusSubmit = async (e: React.FormEvent) => {
+  // Direct Manual Entry Handler
+  const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const isOffCampus = entryType === "off_campus";
+    const hasDeadline = deadlineDate.trim().length > 0;
+
     if (!companyName.trim() || !roleTitle.trim() || !jobDescription.trim()) {
       setErrorMsg("Company Name, Role Title, and Job Description are required.");
+      return;
+    }
+    if (!isOffCampus && !hasDeadline) {
+      setErrorMsg("Application Deadline is required for On-Campus drives.");
       return;
     }
 
@@ -119,8 +130,6 @@ export const IngestInput: React.FC<IngestInputProps> = ({
     setErrorMsg(null);
 
     try {
-      const hasDeadline = deadlineDate.trim().length > 0;
-
       await createDrive({
         company_name: companyName.trim(),
         role_title: roleTitle.trim(),
@@ -128,10 +137,12 @@ export const IngestInput: React.FC<IngestInputProps> = ({
         eligibility_raw: jobDescription.trim(),
         min_cgpa: minCgpa ? parseFloat(minCgpa) : null,
         ctc_display: ctcDisplay.trim() || null,
+        location: location.trim() || null,
+        work_mode: workMode,
         eligible_branches: [],
         application_link: applicationLink.trim() || null,
         application_status: applicationStatus,
-        is_off_campus: true,
+        is_off_campus: isOffCampus,
         dates: hasDeadline
           ? [
               {
@@ -139,7 +150,7 @@ export const IngestInput: React.FC<IngestInputProps> = ({
                 date_type: "application_deadline",
                 label: "Application Deadline",
                 date_iso: new Date(deadlineDate).toISOString(),
-                date_raw: "Manual Off-Campus Entry",
+                date_raw: isOffCampus ? "Manual Off-Campus Entry" : "Manual Campus Entry",
                 source: "user_added",
                 confirmed_by_user: true,
                 is_primary_deadline: true,
@@ -161,43 +172,82 @@ export const IngestInput: React.FC<IngestInputProps> = ({
 
   return (
     <div className="bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-xl p-6 sm:p-8 space-y-6 max-w-3xl mx-auto shadow-xs transition-colors">
-      {/* Top Segmented Mode Selector */}
-      <div className="space-y-3">
-        <label className="text-[11px] font-bold uppercase tracking-[1.5px] text-neutral-500 dark:text-neutral-400">
-          Select Application Entry Mode
-        </label>
-        <div className="grid grid-cols-1 sm:grid-cols-2 p-1.5 rounded-lg bg-neutral-100 dark:bg-neutral-800/80 border border-neutral-300 dark:border-neutral-700 gap-1.5">
-          <button
-            type="button"
-            onClick={() => {
-              setEntryType("campus");
-              setErrorMsg(null);
-            }}
-            className={`flex items-center justify-center gap-2.5 py-3 px-4 text-xs font-bold uppercase tracking-[0.5px] rounded-md transition-all cursor-pointer ${
-              entryType === "campus"
-                ? "bg-white dark:bg-neutral-900 text-tpo-cobalt dark:text-blue-400 shadow-xs border border-neutral-200 dark:border-neutral-700"
-                : "text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-200/50 dark:hover:bg-neutral-700/50"
-            }`}
-          >
-            <FileText className="w-4 h-4 text-tpo-cobalt dark:text-blue-400" />
-            <span>Campus Notice (Parser)</span>
-          </button>
+      {/* Top Segmented Mode Selectors */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="space-y-2">
+          <label className="text-[11px] font-bold uppercase tracking-[1.5px] text-neutral-500 dark:text-neutral-400">
+            Drive Type
+          </label>
+          <div className="grid grid-cols-2 p-1 rounded-lg bg-neutral-100 dark:bg-neutral-800/80 border border-neutral-300 dark:border-neutral-700 gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setEntryType("campus");
+                setErrorMsg(null);
+              }}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-bold uppercase tracking-[0.5px] rounded-md transition-all cursor-pointer ${
+                entryType === "campus"
+                  ? "bg-white dark:bg-neutral-900 text-tpo-cobalt dark:text-blue-400 shadow-xs border border-neutral-200 dark:border-neutral-700"
+                  : "text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white"
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5 text-tpo-cobalt dark:text-blue-400" />
+              <span>On-Campus</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEntryType("off_campus");
+                setErrorMsg(null);
+              }}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-bold uppercase tracking-[0.5px] rounded-md transition-all cursor-pointer ${
+                entryType === "off_campus"
+                  ? "bg-white dark:bg-neutral-900 text-tpo-cobalt dark:text-blue-400 shadow-xs border border-neutral-200 dark:border-neutral-700"
+                  : "text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white"
+              }`}
+            >
+              <Briefcase className="w-3.5 h-3.5 text-tpo-cobalt dark:text-blue-400" />
+              <span>Off-Campus</span>
+            </button>
+          </div>
+        </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setEntryType("off_campus");
-              setErrorMsg(null);
-            }}
-            className={`flex items-center justify-center gap-2.5 py-3 px-4 text-xs font-bold uppercase tracking-[0.5px] rounded-md transition-all cursor-pointer ${
-              entryType === "off_campus"
-                ? "bg-white dark:bg-neutral-900 text-tpo-cobalt dark:text-blue-400 shadow-xs border border-neutral-200 dark:border-neutral-700"
-                : "text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white hover:bg-neutral-200/50 dark:hover:bg-neutral-700/50"
-            }`}
-          >
-            <Briefcase className="w-4 h-4 text-tpo-cobalt dark:text-blue-400" />
-            <span>Off-Campus Job (Manual Entry)</span>
-          </button>
+        <div className="space-y-2">
+          <label className="text-[11px] font-bold uppercase tracking-[1.5px] text-neutral-500 dark:text-neutral-400">
+            Entry Method
+          </label>
+          <div className="grid grid-cols-2 p-1 rounded-lg bg-neutral-100 dark:bg-neutral-800/80 border border-neutral-300 dark:border-neutral-700 gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setEntryMethod("parser");
+                setErrorMsg(null);
+              }}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-bold uppercase tracking-[0.5px] rounded-md transition-all cursor-pointer ${
+                entryMethod === "parser"
+                  ? "bg-white dark:bg-neutral-900 text-tpo-cobalt dark:text-blue-400 shadow-xs border border-neutral-200 dark:border-neutral-700"
+                  : "text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white"
+              }`}
+            >
+              <Zap className="w-3.5 h-3.5 text-tpo-cobalt dark:text-blue-400" />
+              <span>AI Auto-Parse</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setEntryMethod("manual");
+                setErrorMsg(null);
+              }}
+              className={`flex items-center justify-center gap-2 py-2.5 px-3 text-xs font-bold uppercase tracking-[0.5px] rounded-md transition-all cursor-pointer ${
+                entryMethod === "manual"
+                  ? "bg-white dark:bg-neutral-900 text-tpo-cobalt dark:text-blue-400 shadow-xs border border-neutral-200 dark:border-neutral-700"
+                  : "text-neutral-600 dark:text-neutral-400 hover:text-neutral-900 dark:hover:text-white"
+              }`}
+            >
+              <CheckCircle2 className="w-3.5 h-3.5 text-tpo-cobalt dark:text-blue-400" />
+              <span>Manual Entry</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -205,7 +255,7 @@ export const IngestInput: React.FC<IngestInputProps> = ({
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-5 border-b border-neutral-200 dark:border-neutral-800">
         <div className="flex items-center gap-3">
           <div className="w-11 h-11 bg-tpo-navy rounded-md flex items-center justify-center text-white shrink-0">
-            {entryType === "campus" ? (
+            {entryMethod === "parser" ? (
               <FileText className="w-5 h-5 text-tpo-accent" />
             ) : (
               <Briefcase className="w-5 h-5 text-tpo-cobalt dark:text-blue-400" />
@@ -213,20 +263,24 @@ export const IngestInput: React.FC<IngestInputProps> = ({
           </div>
           <div>
             <h2 className="text-lg sm:text-xl font-serif font-bold text-neutral-900 dark:text-white tracking-tight">
-              {entryType === "campus"
-                ? "TPO Circular & Placement Notice Parser"
-                : "Manual Off-Campus Application"}
+              {entryMethod === "parser"
+                ? entryType === "campus"
+                  ? "TPO Circular & Placement Notice Parser"
+                  : "Off-Campus Job Description Parser"
+                : entryType === "campus"
+                  ? "Manual On-Campus Drive Entry"
+                  : "Manual Off-Campus Application"}
             </h2>
             <p className="text-xs font-normal text-neutral-500 dark:text-neutral-400 mt-0.5">
-              {entryType === "campus"
-                ? "Paste WhatsApp announcement or upload PDF / DOCX circular to extract deadlines & criteria."
-                : "Directly log an off-campus job application with role description and pipeline status (no AI parsing)."}
+              {entryMethod === "parser"
+                ? "Paste announcement text or upload PDF / DOCX circular to extract deadlines & criteria."
+                : "Directly log a job application with role description and pipeline status (no AI parsing)."}
             </p>
           </div>
         </div>
 
-        {/* Tab Selection for Campus Drive */}
-        {entryType === "campus" && (
+        {/* Tab Selection for AI Auto-Parse */}
+        {entryMethod === "parser" && (
           <div className="flex items-center border border-neutral-300 dark:border-neutral-700 bg-neutral-100 dark:bg-neutral-800 rounded-md p-0.5">
             <button
               type="button"
@@ -270,8 +324,8 @@ export const IngestInput: React.FC<IngestInputProps> = ({
         </div>
       )}
 
-      {/* Campus Mode - Tab 1: Text Ingest Form */}
-      {entryType === "campus" && activeTab === "text" && (
+      {/* Parser Mode - Tab 1: Text Ingest Form */}
+      {entryMethod === "parser" && activeTab === "text" && (
         <form onSubmit={handleTextSubmit} className="space-y-4">
           <div className="flex items-center justify-between">
             <label className="text-xs font-bold uppercase tracking-[1px] text-neutral-800 dark:text-neutral-200">
@@ -322,8 +376,8 @@ export const IngestInput: React.FC<IngestInputProps> = ({
         </form>
       )}
 
-      {/* Campus Mode - Tab 2: File Ingest Form */}
-      {entryType === "campus" && activeTab === "file" && (
+      {/* Parser Mode - Tab 2: File Ingest Form */}
+      {entryMethod === "parser" && activeTab === "file" && (
         <form onSubmit={handleFileSubmit} className="space-y-4">
           <div className="border-2 border-dashed border-neutral-300 dark:border-neutral-700 hover:border-tpo-cobalt dark:hover:border-blue-400 rounded-lg p-8 sm:p-10 text-center space-y-3 transition-colors bg-neutral-50 dark:bg-neutral-800/40">
             <div className="w-12 h-12 rounded-md bg-white dark:bg-neutral-800 text-tpo-cobalt dark:text-blue-400 border border-neutral-300 dark:border-neutral-700 flex items-center justify-center mx-auto">
@@ -380,9 +434,9 @@ export const IngestInput: React.FC<IngestInputProps> = ({
         </form>
       )}
 
-      {/* Off-Campus Mode: Direct Manual Entry Form */}
-      {entryType === "off_campus" && (
-        <form onSubmit={handleOffCampusSubmit} className="space-y-5">
+      {/* Manual Entry Mode (On-Campus & Off-Campus) */}
+      {entryMethod === "manual" && (
+        <form onSubmit={handleManualSubmit} className="space-y-5">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Company Name */}
             <div className="space-y-1.5">
@@ -466,10 +520,13 @@ export const IngestInput: React.FC<IngestInputProps> = ({
             <div className="space-y-1.5">
               <label className="text-xs font-bold uppercase tracking-[0.5px] text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5 text-tpo-cobalt dark:text-blue-400" />
-                <span>Deadline / Applied Date</span>
+                <span>
+                  {entryType === "campus" ? "Application Deadline *" : "Deadline / Applied Date"}
+                </span>
               </label>
               <input
                 type="date"
+                required={entryType === "campus"}
                 value={deadlineDate}
                 onChange={(e) => setDeadlineDate(e.target.value)}
                 className="w-full px-3.5 py-2.5 rounded-md bg-white dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-900 dark:text-white focus:outline-none focus:border-tpo-cobalt"
@@ -530,6 +587,53 @@ export const IngestInput: React.FC<IngestInputProps> = ({
             </div>
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {/* Job Location */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold uppercase tracking-[0.5px] text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-tpo-cobalt dark:text-blue-400" />
+                <span>Job Location (Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={location}
+                onChange={(e) => setLocation(e.target.value)}
+                placeholder="e.g. Bangalore / Hyderabad / Pune"
+                className="w-full px-3.5 py-2.5 rounded-md bg-white dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 text-xs text-neutral-900 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-500 focus:outline-none focus:border-tpo-cobalt"
+                disabled={loading}
+              />
+            </div>
+
+            {/* Work Mode */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold uppercase tracking-[0.5px] text-neutral-800 dark:text-neutral-200 flex items-center gap-1.5">
+                <MapPin className="w-3.5 h-3.5 text-tpo-cobalt dark:text-blue-400" />
+                <span>Work Mode (Optional)</span>
+              </label>
+              <div className="inline-flex bg-neutral-100 dark:bg-neutral-800 border border-neutral-300 dark:border-neutral-700 p-0.5 rounded-md gap-1">
+                {(["onsite", "remote", "hybrid"] as WorkMode[]).map((mode) => {
+                  const isSelected = workMode === mode;
+                  return (
+                    <button
+                      key={mode}
+                      type="button"
+                      aria-pressed={isSelected}
+                      disabled={loading}
+                      onClick={() => setWorkMode(isSelected ? null : mode)}
+                      className={`px-3 py-2 text-xs font-bold uppercase tracking-wider rounded-sm transition-colors cursor-pointer disabled:opacity-50 ${
+                        isSelected
+                          ? "bg-tpo-cobalt text-white shadow-xs"
+                          : "text-neutral-700 dark:text-neutral-300 hover:bg-white dark:hover:bg-neutral-700"
+                      }`}
+                    >
+                      {mode}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
           {/* Form Actions */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-neutral-200 dark:border-neutral-800">
             {onCancel ? (
@@ -549,7 +653,13 @@ export const IngestInput: React.FC<IngestInputProps> = ({
 
             <button
               type="submit"
-              disabled={loading || !companyName.trim() || !roleTitle.trim() || !jobDescription.trim()}
+              disabled={
+                loading ||
+                !companyName.trim() ||
+                !roleTitle.trim() ||
+                !jobDescription.trim() ||
+                (entryType === "campus" && !deadlineDate.trim())
+              }
               className="inline-flex items-center gap-2 px-7 py-2.5 text-xs font-bold uppercase tracking-[0.5px] text-white bg-tpo-cobalt hover:bg-blue-700 disabled:opacity-50 rounded-md transition-colors cursor-pointer shadow-xs ml-auto"
             >
               {loading ? (
@@ -560,7 +670,11 @@ export const IngestInput: React.FC<IngestInputProps> = ({
               ) : (
                 <>
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Save Off-Campus Application</span>
+                  <span>
+                    {entryType === "campus"
+                      ? "Save On-Campus Drive"
+                      : "Save Off-Campus Application"}
+                  </span>
                 </>
               )}
             </button>
